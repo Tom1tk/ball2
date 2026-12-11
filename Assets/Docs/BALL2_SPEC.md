@@ -1,6 +1,6 @@
 # Ball2 — Living Design & Build Spec
 
-> **Status:** `v1.0` (first complete baseline; still living) · **Last updated:** 17 June 2026 · **Owner:** Tom (architect/orchestrator)
+> **Status:** `v1.0` (first complete baseline; still living) · **Last updated:** 11 December 2026 · **Owner:** Tom (architect/orchestrator)
 > **Repo:** https://github.com/Tom1tk/ball2 · **Engine:** Unity 6000.4.10f1 (Built-in RP)
 > **Companion files:** `AGENTS.md` (agent entrypoint) · `BALL2_TASKS.md` (task register / tickets) · `PROGRESS.md` (progress journal) · `Tools/run-tests.sh` (verification harness)
 
@@ -53,27 +53,30 @@ When design and code disagree, **this document wins** until it is amended. Amend
 
 ---
 
-## 2. Current state (as-built, June 2026)
+## 2. Current state (as-built, December 2026)
 
-Grounded in the repository, not aspiration.
+Grounded in the repository, not aspiration. Gameplay scripts live in `Assets/Scripts/Gameplay/` (`Ball2.Gameplay`); pure logic in `Assets/Scripts/Core/` (`Ball2.Core`).
 
 | System | File | State |
 |---|---|---|
-| Player movement | `Assets/Scripts/BallMovement.cs` (268) | Reduced-gravity (0.4) ball with air strafe, multi-level boost charge, dodge + cooldown, particle FX hooks, third-person camera. Actively being tuned for feel. |
-| Grapple | `Assets/Scripts/GrappleSystem.cs` (507) | Dual independent hooks (L/R mouse), physics rope (spring stiffness/damping), reel (LShift), auto-aim w/ manual-aim radius, swing anti-gravity, release boost, anti-wall force. State machine: Ready→Firing→Hooked→Returning. |
-| Health/damage | `Assets/Scripts/HealthScript.cs` (111) | Integer health, regen timer, in-combat timer, 5 material states (intact→cracked→broken). `takeDmg()` currently parameterless — **no momentum model yet**. |
-| Enemy AI | `Assets/Scripts/EnemyAI.cs` (269) | Basic AI on Unity NavMesh (`com.unity.ai.navigation`). Single-target. |
-| Camera | `CameraFollow.cs` (74) | Third-person follow. |
-| Sprite | `SpriteFaceCamera.cs`, `SlowRotate.cs` | Billboarded 2D hamster sprite inside the 3D ball. |
-| UI / Menu | `UIScript.cs` (123), `MainMenuScript.cs` (24) | Basic HUD + menu. |
-| Input | `Assets/Controls/Controls.cs` (569, generated) | New Input System action map. |
+| Player movement | `Gameplay/BallMovement.cs` (257) | Reduced-gravity (0.4) ball with air strafe, multi-level boost charge, dodge + cooldown, particle FX hooks, third-person camera. Boost aims at the lock-on tracking point when locked (B2-011). Actively being tuned for feel. |
+| Grapple | `Gameplay/GrappleSystem.cs` (507) | Dual independent hooks (L/R mouse), physics rope (spring stiffness/damping), reel (LShift), auto-aim w/ manual-aim radius, swing anti-gravity, release boost, anti-wall force. State machine: Ready→Firing→Hooked→Returning. Hooks a fixed point only — **grappling other players (Q3) is not built yet**. |
+| Combat resolution | `Core/Combat/CombatResolver.cs` + `Gameplay/CombatAdapter.cs` (91) | Momentum-differential resolver (B2-007) wired to `OnCollisionEnter` (B2-008): damage + knockback impulse, wall = infinite mass. The `PerfectHit` flag is reported but **not yet used** (no bonus damage/screenshake). |
+| Lock-on | `Core/Combat/LockOnResolver.cs` + `Gameplay/LockOnAdapter.cs` (214) | Resolver (B2-010) driven each frame by the adapter (B2-011); candidates found via `FindObjectsByType<EnemyAI>`; world-space `SpriteRenderer` lock icon (`Assets/Sprites/LockIndicator.png`) billboarded over the target. |
+| Health/damage | `Gameplay/HealthScript.cs` (112) | Integer health, regen timer, in-combat timer, 5 material states (intact→cracked→broken). `takeDmg(float)` subtracts `CeilToInt(damage)`, called by `CombatAdapter`. |
+| Enemy AI | `Gameplay/EnemyAI.cs` (273) | Basic AI on Unity NavMesh (`com.unity.ai.navigation`), `aiEnabled` toggle. Single-target. |
+| Camera | `Gameplay/CameraFollow.cs` (74) | Third-person follow. |
+| Sprite | `Gameplay/SpriteFaceCamera.cs`, `Gameplay/SlowRotate.cs` | Billboarded 2D hamster sprite inside the 3D ball. |
+| UI / Menu | `Gameplay/UIScript.cs` (123), `Gameplay/MainMenuScript.cs` (24) | Basic HUD + menu. |
+| Input | `Gameplay/Input/Controls.cs` (generated) | New Input System action map. |
 
 **Render pipeline:** Built-in RP (no URP/HDRP package).
 **Multiplayer:** Not started. Only `com.unity.multiplayer.center` (the advisor tool) is installed — no NGO/Fishnet/Mirror/Photon.
-**Tests:** None. `com.unity.test-framework 1.6.0` is present but unused. `Test`/`Test2` are dev scenes, not tests.
-**Assemblies:** Everything is in the default `Assembly-CSharp`. **No `.asmdef` split.**
+**Tests:** 37 EditMode tests over `Ball2.Core` (1 canary, 14 combat resolver, 22 lock-on resolver), run headless via `Tools/run-tests.sh`. No PlayMode tests yet. `Test`/`Test2` are dev scenes, not tests.
+**Assemblies:** Split per §4.2 (B2-001): `Ball2.Core`, `Ball2.Gameplay`, `Ball2.Tests.EditMode`, `Ball2.Tests.PlayMode`. No `Ball2.Net` yet.
+**CI:** `.github/workflows/ci.yml` exists (B2-004) but no self-hosted `unity` runner is registered, so PR checks don't run yet.
 
-> AGENT-NOTE: The lack of an assembly split and the lack of tests are the two blockers to fast autonomous loops. §5.2 and §6 address both. Do not start gameplay-logic tasks until the `Ball2.Core` assembly and test harness exist (Milestone M0).
+> AGENT-NOTE: M0 is complete (asmdef split, harness, canary, CI yml). Lane A logic goes in `Ball2.Core` with EditMode tests; `./Tools/run-tests.sh EditMode` is the done signal.
 
 ---
 
@@ -123,7 +126,7 @@ Largely implemented; this section captures intended feel as the spec of record f
    - **Breaking:** the lock breaks if the enemy leaves range or dodges out of it.
    - **Commit:** **target switching is disabled once the boost charge begins** — you commit to the locked target when you start charging.
 
-> AGENT-NOTE: Lock-on *acquisition + validity + range/angle gating + break conditions + commit-on-charge* are pure logic → `Ball2.Core` (`LockOnResolver`), Lane A, fully unit-testable. **Implemented (B2-010):** `LockOnResolver.Resolve(LockOnInput, LockOnConfig) -> LockOnResult` with `LockOnConfig` holding all Q12 tuning (Range, AcquisitionAngleDeg, TrackingStrength, DodgeToleranceDeg, BreakRange). Soft tracking lerps the tracking position by `TrackingStrength` (no snap below 1); commit-on-charge forbids target switching while `BoostChargeStarted`. The reticle/icon rendering and the boost impulse toward the locked target are thin `Ball2.Gameplay` adapters (B2-011, Lane B) that read `LockOnResult.IconTargetId`/`IconShouldShow` and `NewLock.TrackingPosition`. Tuning numbers are Q12-class — parameterised, not hard-coded.
+> AGENT-NOTE: Lock-on *acquisition + validity + range/angle gating + break conditions + commit-on-charge* are pure logic → `Ball2.Core` (`LockOnResolver`), Lane A, fully unit-testable. **Implemented (B2-010):** `LockOnResolver.Resolve(LockOnInput, LockOnConfig) -> LockOnResult` with `LockOnConfig` holding all Q12 tuning (Range, AcquisitionAngleDeg, TrackingStrength, DodgeToleranceDeg, BreakRange). Soft tracking lerps the tracking position by `TrackingStrength` (no snap below 1); commit-on-charge forbids target switching while `BoostChargeStarted`. The reticle/icon rendering and the boost impulse toward the locked target are thin `Ball2.Gameplay` adapters (B2-011, Lane B) that read `LockOnResult.IconTargetId`/`IconShouldShow` and `NewLock.TrackingPosition`. Tuning numbers are Q12-class — parameterised, not hard-coded. **As of B2-011 in-engine testing:** code defaults are Range 30, BreakRange 30, AcquisitionAngleDeg 45, DodgeToleranceDeg 90, TrackingStrength 0.35 (the component's serialized `LockOnConfig` on `PlayerBall.prefab` can override them); "no lock" is `LockState.TargetId == int.MinValue`, because Unity scene objects have negative `GetInstanceID()` values; the aim direction counts as unit length within ±0.01; `LockOnInput.CandidateCount` bounds how much of the candidate buffer is read.
 
 ### 3.4 Game modes
 
@@ -310,14 +313,16 @@ Escalate to Tom (don't guess) when: an `OPEN` decision blocks the task; acceptan
 
 > The full, worker-ready tickets live in **`BALL2_TASKS.md`** (one expanded ticket per the §6.2 schema, with acceptance criteria, verify commands, and the asmdef/CI/harness contents). Summary queue below; `BALL2_TASKS.md` is authoritative.
 
-- **B2-001** · Lane A · *Assembly split per §4.2.* depends_on: none. **READY.** (Foundational — blocks all Lane A.)
-- **B2-002** · Lane A · *Verification harness `Tools/run-tests.sh` + NUnit3 parse + structured summary.* depends_on: B2-001. **READY after B2-001.**
-- **B2-003** · Lane A · *Canary EditMode test proving the harness end-to-end.* depends_on: B2-002.
-- **B2-004** · Lane A · *CI running the harness on PRs (self-hosted-native primary; game-ci alt).* depends_on: B2-002.
-- **B2-007** · Lane A · *Momentum-differential combat resolver (ball-ball + ball-wall).* depends_on: B2-003. **UNBLOCKED** (Q1/Q2 settled).
-- **B2-010** · Lane A · *Lock-on resolver (acquisition/gating/break/commit per §3.3).* depends_on: B2-003. **DONE** (Q13 settled; implemented in `Ball2.Core.Combat.LockOnResolver`).
-- **B2-008** · Lane B · *Wire resolver to collision callbacks + apply knockback + trigger crack FX.* depends_on: B2-007.
-- **B2-011** · Lane B · *Reticle/lock-on icon + boost impulse toward locked target.* depends_on: B2-010.
+- **B2-001** · Lane A · *Assembly split per §4.2.* **DONE.**
+- **B2-002** · Lane A · *Verification harness `Tools/run-tests.sh` + NUnit3 parse + structured summary.* **DONE.**
+- **B2-003** · Lane A · *Canary EditMode test proving the harness end-to-end.* **DONE.**
+- **B2-004** · Lane A · *CI running the harness on PRs (self-hosted-native primary; game-ci alt).* **DONE** (yml); runner registration pending (Lane C, Tom).
+- **B2-007** · Lane A · *Momentum-differential combat resolver (ball-ball + ball-wall).* **DONE.**
+- **B2-010** · Lane A · *Lock-on resolver (acquisition/gating/break/commit per §3.3).* **DONE.**
+- **B2-008** · Lane B · *Wire resolver to collision callbacks + apply knockback + trigger crack FX.* **DONE** (prefab wiring landed); manual checklist sign-off pending (Tom).
+- **B2-011** · Lane B · *Reticle/lock-on icon + boost impulse toward locked target.* **DONE** (prefab wiring landed); manual checklist sign-off pending (Tom).
+
+No tickets are queued past these. Gaps against this spec, for future tickets: grappling other players (§3.3, Q3), the perfect-hit bonus damage + screenshake (§3.2), and the health/regen model in `Ball2.Core`.
 
 ---
 
@@ -346,6 +351,7 @@ Escalate to Tom (don't guess) when: an `OPEN` decision blocks the task; acceptan
 ---
 
 ## 10. Changelog
+- **2026-12-11 — docs sync** — §2 rewritten to the as-built state (asmdef split, 37 EditMode tests, combat + lock-on wired, CI yml without a runner). §3.3 records the lock-on changes made during B2-011 in-engine testing: Q12 defaults widened (Range/BreakRange 18→30, AcquisitionAngleDeg 20→45, DodgeToleranceDeg 45→90), the no-lock marker changed from `-1` to `int.MinValue`, the unit-length tolerance loosened to ±0.01, and `CandidateCount` added. §8 statuses brought up to date. No design decision changed.
 - **2026-06-17 — B2-007** — Implemented the §3.2 combat resolver as pure deterministic `Ball2.Core.Combat.CombatResolver` (`ContactInput`/`ContactOutcome`/`CombatConfig`/`Resolve`), with 14 headless EditMode tests green. Pinned the binding caller conventions (Normal B→A, RelativeVelocity = vA−vB, closing speed `vn = −dot`), the inverse-mass damage split (lighter/faster ball deals more & takes less; equal-mass equal-speed symmetric), the NaN-guarded infinite-mass wall branch, and the perfect-hit flag formula (`vn ≥ min` AND `angle ≤ max`). No behaviour change to the settled Q1/Q2 model — this is its concrete realisation. See the new AGENT-NOTE in §3.2 for the full contract.
 
 - **2026-06-17 — B2-010 (lock-on resolver landed)** — Implemented `Ball2.Core.Combat.LockOnResolver` (Lane A): pure/deterministic `Resolve(LockOnInput, LockOnConfig) -> LockOnResult`. Realises §3.3 / Q13 as as-built logic — no design change; the Q13 gating rules are unchanged. Adds the concrete API surface (readonly structs `LockOnCandidate`/`LockState`/`LockOnInput`/`LockOnResult` + `LockOnConfig`) and default Q12 tuning values (Range 18, AcquisitionAngleDeg 20, TrackingStrength 0.35, DodgeToleranceDeg 45, BreakRange 18) for Tom to feel out at M2. Icon rendering + boost impulse remain B2-011 (Lane B).

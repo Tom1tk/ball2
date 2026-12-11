@@ -4,7 +4,8 @@
 > An agent takes **one** ticket, works it on a branch against `./Tools/run-tests.sh`, and respects its **Lane** (see `AGENTS.md`).
 > Status keys: `READY` (do now) · `BLOCKED` (waiting on a dependency) · `DONE`.
 
-**Do-now order:** ~~B2-001~~ DONE → ~~B2-002~~ DONE → ~~B2-003~~ DONE → B2-004, then B2-007 / B2-010 can run in parallel.
+**Do-now order:** all tickets below are DONE. Nothing is `READY`; new tickets are needed before agent work resumes (see the gaps listed in spec §8).
+**Open human items:** register the CI runner (B2-004); sign off the B2-008 and B2-011 manual checklists in-engine.
 
 ---
 
@@ -216,7 +217,7 @@ status: DONE (unblocked by B2-003)
 goal: Pure logic for boost lock-on acquisition/gating/break/commit, per spec §3.3 (Q13).
 ```
 **Work log (2026-06-17):**
-- Implemented `Assets/Scripts/Core/Combat/LockOnResolver.cs`: pure/deterministic static `LockOnResolver.Resolve` + `LockOnConfig` (Q12: Range 18, AcquisitionAngleDeg 20, TrackingStrength 0.35, DodgeToleranceDeg 45, BreakRange 18, Epsilon). Struct surface: `LockOnCandidate` (id/position/velocity), `LockState` (targetId -1=none, trackingPosition), `LockOnInput` (player pos, unit aim dir, candidates, current lock, boostChargeStarted), `LockOnResult` (new lock, iconTargetId, iconShouldShow).
+- Implemented `Assets/Scripts/Core/Combat/LockOnResolver.cs`: pure/deterministic static `LockOnResolver.Resolve` + `LockOnConfig` (Q12: Range 18, AcquisitionAngleDeg 20, TrackingStrength 0.35, DodgeToleranceDeg 45, BreakRange 18, Epsilon). *(Defaults and the no-lock marker changed later — see the B2-011 follow-up log.)* Struct surface: `LockOnCandidate` (id/position/velocity), `LockState` (targetId -1=none, trackingPosition), `LockOnInput` (player pos, unit aim dir, candidates, current lock, boostChargeStarted), `LockOnResult` (new lock, iconTargetId, iconShouldShow).
 - Acquisition = in Range AND within AcquisitionAngleDeg of aim ray, pick smallest aim-angle then nearest distance. Soft tracking = lerp trackingPosition toward enemy by TrackingStrength (no snap below 1). Break = enemy beyond BreakRange OR aim > DodgeToleranceDeg. Commit-on-charge = while boostChargeStarted, never switch target (break still drops the lock; no re-acquire to a different enemy mid-charge).
 - 22 EditMode tests in `Assets/Tests/EditMode/LockOnResolverTests.cs` covering every acceptance criterion + edge cases (zero aim, enemy-on-player, break-range band, strength 0/1, no-charging switch allowed). Determinism asserted via repeated-call equality (1000-iter loop).
 - **Acceptance verified:** `./Tools/run-tests.sh EditMode` → `Tests: 23  Passed: 23  Failed: 0  Skipped: 0  (0.0786671s)` exit 0 (1 canary + 22 lock-on).
@@ -251,7 +252,7 @@ goal: In Ball2.Gameplay, gather contact inputs from collision callbacks, call Co
 - `HealthScript.takeDmg()` → `takeDmg(float damage)`: subtracts `Mathf.CeilToInt(damage)`, triggers existing `materialSwitch()` (crack-FX material states) + `SpriteAnim.SetTrigger("angry")`. `health <= 0` sets `died = true`. `health` clamped to 0.
 - `BallMovement.OnCollisionEnter` legacy body removed (was a hardcoded 30f-speed-threshold damage check); the comment points to `CombatAdapter`.
 - **Manual verification checklist (in PR):** two balls head-on at high speed both crack a stage; boosting an enemy into a wall lands two hits (impact then wall); glancing taps deal no damage; knockback feels proportional; walls take no damage.
-- **Lane C (Tom, in Unity):** add `CombatAdapter` component to `Assets/Prefabs/PlayerBall.prefab` and `Assets/Prefabs/EnemyBall.prefab`; assign `Body` and `Health` serialized fields; create a `CombatConfig` asset (or accept the in-memory defaults on the component).
+- **Lane C (Tom, in Unity):** add `CombatAdapter` component to `Assets/Prefabs/PlayerBall.prefab` and `Assets/Prefabs/EnemyBall.prefab`; assign `Body` and `Health` serialized fields; create a `CombatConfig` asset (or accept the in-memory defaults on the component). **Done in `cfea176`.**
 - Branch: `B2-008-B2-011-combat-lockon-wiring`. Batchmode compile: exit 0. Existing 23 EditMode tests still green.
 
 ### B2-011 — Lock-on reticle + boost-toward-target
@@ -266,9 +267,16 @@ goal: Render the hover icon over a locked enemy; on boost, apply impulse toward 
 - `Assets/Scripts/Gameplay/LockOnAdapter.cs` — MonoBehaviour on the player. Each `Update`: gathers enemies by tag, builds `LockOnCandidate[]` (id = `GetInstanceID()`, position + linearVelocity), calls `LockOnResolver.Resolve` with `AimDirection = aimSource.forward`, `BoostChargeStarted` set by `BallMovement`. Stores the result and exposes `HasLock` + `TrackingPosition` (and `LockedEnemyPosition` for the icon).
 - **Hover icon:** `OnGUI` reads `LockOnResult.IconShouldShow` + `IconTargetId`; if visible, projects `LockedEnemyPosition` to screen via `aimCamera.WorldToScreenPoint` and draws a coloured `GUI.Box` rect. Toggleable via `showIcon` serialized field; size + colour are serialized.
 - **Boost redirection:** `BallMovement.boostPress()` sets `lockOn.BoostChargeStarted = true` (commits the lock — commit-on-charge enforced by the resolver). `boostRelease()` checks `lockOn.HasLock`; if true, aims the boost impulse at `lockOn.TrackingPosition` (the soft-tracked point), else falls back to `cameraTransform.forward` (no-lock path = unchanged behaviour).
-- **Manual verification checklist (in PR):** hover icon appears only when a valid lock is possible/active; lock only at short range (≤ `LockOnConfig.Range`, default 18m); reticle drift beyond `DodgeToleranceDeg` (default 45°) breaks the lock; pressing boost then aiming at a different enemy does NOT switch the lock; no-lock boost feels identical to the pre-B2-011 behaviour; soft tracking visibly lags a strafing locked enemy by `TrackingStrength` (default 0.35).
-- **Lane C (Tom, in Unity):** add `LockOnAdapter` component to `Assets/Prefabs/PlayerBall.prefab`; assign `Aim Source` (camera transform), `Aim Camera` (`Main Camera`), and accept the default `LockOnConfig` (or tune Q12 values in the inspector).
+- **Manual verification checklist (in PR):** hover icon appears only when a valid lock is possible/active; lock only at short range (≤ `LockOnConfig.Range`, default 30m); reticle drift beyond `DodgeToleranceDeg` (default 90°) breaks the lock; pressing boost then aiming at a different enemy does NOT switch the lock; no-lock boost feels identical to the pre-B2-011 behaviour; soft tracking visibly lags a strafing locked enemy by `TrackingStrength` (default 0.35).
+- **Lane C (Tom, in Unity):** add `LockOnAdapter` component to `Assets/Prefabs/PlayerBall.prefab`; assign `Aim Source` (camera transform), `Aim Camera` (`Main Camera`), and accept the default `LockOnConfig` (or tune Q12 values in the inspector). **Done in `cfea176`.**
 - Branch: `B2-008-B2-011-combat-lockon-wiring`. Batchmode compile: exit 0. Existing 23 EditMode tests still green.
+
+**Follow-up work log (2026-06-18 → 06-19, Tom, in-engine testing on `main`):**
+- Candidates now come from `FindObjectsByType<EnemyAI>` (the tag lookup threw on an unregistered tag and silently stopped `Update`). `LockOnConfig` and `CombatConfig` are `[System.Serializable]`.
+- The `OnGUI` box was replaced by a world-space `SpriteRenderer` icon (`Assets/Sprites/LockIndicator.png`, billboarded with `SpriteFaceCamera`), pushed toward the camera from the enemy's surface.
+- Resolver fixes: `LockOnInput.CandidateCount` stops reads of empty buffer slots (ghost target at the origin); unit-length tolerance loosened to ±0.01 (camera forward ~0.995 was rejected); the no-lock marker changed from `-1` to `int.MinValue` because scene objects have negative instance IDs.
+- Defaults widened: Range/BreakRange 18→30, AcquisitionAngleDeg 20→45, DodgeToleranceDeg 45→90. Affected tests now pass explicit configs.
+- Lane C done in `cfea176`: `CombatAdapter` + `LockOnAdapter` on the prefabs, scene + NavMesh setup in `Test2.unity`. Debug logging commented out in `160d675`.
 
 ---
 
